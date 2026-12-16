@@ -1646,6 +1646,85 @@ FocusScope {
                                     :
                                       qsTr("HDR streaming is not supported on this PC.")
                 }
+
+                // Picture adjustment: one libplacebo user-shader pass in the
+                // Vulkan renderer (PlVk) doing RCAS sharpening + color
+                // correction. Neutral values attach no shader at all.
+                ConsoleSettingRow {
+                    width: parent.width
+                    labelItem: ConsoleText {
+                        text: qsTr("RCAS sharpening")
+                        font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
+                    }
+                    editor: ConsoleSlider {
+                        from: 0
+                        to: 100
+                        stepSize: 1
+                        snapMode: Slider.SnapAlways
+                        value: StreamingPreferences.rcasSharpening
+                        valueText: qsTr("%1%").arg(Math.round(value))
+                        onMoved: StreamingPreferences.rcasSharpening = Math.round(value)
+                        onSettingsCommitted: function(value) { StreamingPreferences.rcasSharpening = Math.round(value) }
+                    }
+                    description: qsTr("Robust Contrast Adaptive Sharpening (AMD FidelityFX) to counter stream compression softness. 0% is off. Applies in the Vulkan renderer only, on SDR output; changes take effect without reconnecting.")
+                }
+
+                ConsoleSettingRow {
+                    width: parent.width
+                    labelItem: ConsoleText {
+                        text: qsTr("Contrast")
+                        font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
+                    }
+                    editor: ConsoleSlider {
+                        from: 50
+                        to: 150
+                        stepSize: 1
+                        snapMode: Slider.SnapAlways
+                        value: StreamingPreferences.colorContrast
+                        valueText: qsTr("%1%").arg(Math.round(value))
+                        onMoved: StreamingPreferences.colorContrast = Math.round(value)
+                        onSettingsCommitted: function(value) { StreamingPreferences.colorContrast = Math.round(value) }
+                    }
+                    description: qsTr("Color correction contrast. 100% is neutral. Applies in the Vulkan renderer only, on SDR output; changes take effect without reconnecting.")
+                }
+
+                ConsoleSettingRow {
+                    width: parent.width
+                    labelItem: ConsoleText {
+                        text: qsTr("Saturation")
+                        font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
+                    }
+                    editor: ConsoleSlider {
+                        from: 0
+                        to: 200
+                        stepSize: 1
+                        snapMode: Slider.SnapAlways
+                        value: StreamingPreferences.colorSaturation
+                        valueText: qsTr("%1%").arg(Math.round(value))
+                        onMoved: StreamingPreferences.colorSaturation = Math.round(value)
+                        onSettingsCommitted: function(value) { StreamingPreferences.colorSaturation = Math.round(value) }
+                    }
+                    description: qsTr("Color correction saturation. 100% is neutral, 0% is grayscale. Applies in the Vulkan renderer only, on SDR output; changes take effect without reconnecting.")
+                }
+
+                ConsoleSettingRow {
+                    width: parent.width
+                    labelItem: ConsoleText {
+                        text: qsTr("Gamma")
+                        font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
+                    }
+                    editor: ConsoleSlider {
+                        from: 50
+                        to: 200
+                        stepSize: 1
+                        snapMode: Slider.SnapAlways
+                        value: StreamingPreferences.colorGamma
+                        valueText: (value / 100).toFixed(2)
+                        onMoved: StreamingPreferences.colorGamma = Math.round(value)
+                        onSettingsCommitted: function(value) { StreamingPreferences.colorGamma = Math.round(value) }
+                    }
+                    description: qsTr("Color correction gamma. 1.00 is neutral; above 1.00 opens up crushed dark areas, below 1.00 deepens them. Applies in the Vulkan renderer only, on SDR output; changes take effect without reconnecting.")
+                }
             }
         }
 

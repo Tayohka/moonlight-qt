@@ -219,6 +219,13 @@ public:
     Q_PROPERTY(AudioConfig audioConfig MEMBER audioConfig NOTIFY audioConfigChanged)
     Q_PROPERTY(VideoCodecConfig videoCodecConfig MEMBER videoCodecConfig NOTIFY videoCodecConfigChanged)
     Q_PROPERTY(bool enableHdr MEMBER enableHdr NOTIFY enableHdrChanged)
+    // Picture adjustment (Vulkan/libplacebo renderer only), in percent.
+    // RCAS sharpening 0-100 (0 = off); contrast 50-150, saturation 0-200 and
+    // gamma 50-200 are all neutral at 100. Same ranges as Taylor's Starwire fork.
+    Q_PROPERTY(int rcasSharpening MEMBER rcasSharpening NOTIFY pictureAdjustChanged)
+    Q_PROPERTY(int colorContrast MEMBER colorContrast NOTIFY pictureAdjustChanged)
+    Q_PROPERTY(int colorSaturation MEMBER colorSaturation NOTIFY pictureAdjustChanged)
+    Q_PROPERTY(int colorGamma MEMBER colorGamma NOTIFY pictureAdjustChanged)
     Q_PROPERTY(bool enableYUV444 MEMBER enableYUV444 NOTIFY enableYUV444Changed)
     Q_PROPERTY(VideoDecoderSelection videoDecoderSelection MEMBER videoDecoderSelection NOTIFY videoDecoderSelectionChanged)
     Q_PROPERTY(RendererSelection rendererSelection MEMBER rendererSelection NOTIFY rendererSelectionChanged)
@@ -313,6 +320,10 @@ public:
     AudioConfig audioConfig;
     VideoCodecConfig videoCodecConfig;
     bool enableHdr;
+    int rcasSharpening = 0;
+    int colorContrast = 100;
+    int colorSaturation = 100;
+    int colorGamma = 100;
     bool enableYUV444;
     VideoDecoderSelection videoDecoderSelection;
     WindowMode windowMode;
@@ -364,6 +375,7 @@ signals:
     void audioConfigChanged();
     void videoCodecConfigChanged();
     void enableHdrChanged();
+    void pictureAdjustChanged();
     void enableYUV444Changed();
     void videoDecoderSelectionChanged();
     void uiDisplayModeChanged();

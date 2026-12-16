@@ -11,6 +11,7 @@
 #include <libplacebo/log.h>
 #include <libplacebo/renderer.h>
 #include <libplacebo/vulkan.h>
+#include <libplacebo/shaders/custom.h>
 #include "overlaycompletion.h"
 #include "diagnostics/gputrace.h"
 
@@ -208,6 +209,11 @@ private:
     pl_vulkan m_Vulkan = nullptr;
     pl_swapchain m_Swapchain = nullptr;
     pl_renderer m_Renderer = nullptr;
+    // RCAS sharpening + color correction user shader (parsed lazily on the
+    // first non-neutral frame; destroyed before pl_vulkan_destroy()).
+    const pl_hook* m_PictureHook = nullptr;
+    bool m_PictureHookParseFailed = false;
+    bool m_PictureHookHdrBypassLogged = false;
     pl_tex m_Textures[PL_MAX_PLANES] = {};
     pl_color_space m_LastColorspace = {};
     // pl_swapchain_submit_frame() takes libplacebo's pending graphics command

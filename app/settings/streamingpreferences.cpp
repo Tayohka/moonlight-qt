@@ -43,6 +43,10 @@
 #define SER_AUDIOCFG "audiocfg"
 #define SER_VIDEOCFG "videocfg"
 #define SER_HDR "hdr"
+#define SER_RCAS_SHARPENING "rcassharpening"
+#define SER_COLOR_CONTRAST "colorcontrast"
+#define SER_COLOR_SATURATION "colorsaturation"
+#define SER_COLOR_GAMMA "colorgamma"
 #define SER_YUV444 "yuv444"
 #define SER_VIDEODEC "videodec"
 #define SER_WINDOWMODE "windowmode"
@@ -260,6 +264,10 @@ void StreamingPreferences::reload()
     swapFaceButtons = settings.value(SER_SWAPFACEBUTTONS, false).toBool();
     keepAwake = settings.value(SER_KEEPAWAKE, true).toBool();
     enableHdr = settings.value(SER_HDR, false).toBool();
+    rcasSharpening = qBound(0, settings.value(SER_RCAS_SHARPENING, 0).toInt(), 100);
+    colorContrast = qBound(50, settings.value(SER_COLOR_CONTRAST, 100).toInt(), 150);
+    colorSaturation = qBound(0, settings.value(SER_COLOR_SATURATION, 100).toInt(), 200);
+    colorGamma = qBound(50, settings.value(SER_COLOR_GAMMA, 100).toInt(), 200);
     captureSysKeysMode = static_cast<CaptureSysKeysMode>(settings.value(SER_CAPTURESYSKEYS,
                                                          static_cast<int>(CaptureSysKeysMode::CSK_OFF)).toInt());
     steamControllerDriver = settings.value(SER_STEAMCONTROLLERDRIVER, true).toBool();
@@ -508,6 +516,10 @@ void StreamingPreferences::save()
     settings.setValue(SER_SHOWFRAMETIMEGRAPH, showFrametimeGraph);
     settings.setValue(SER_AUDIOCFG, static_cast<int>(audioConfig));
     settings.setValue(SER_HDR, enableHdr);
+    settings.setValue(SER_RCAS_SHARPENING, rcasSharpening);
+    settings.setValue(SER_COLOR_CONTRAST, colorContrast);
+    settings.setValue(SER_COLOR_SATURATION, colorSaturation);
+    settings.setValue(SER_COLOR_GAMMA, colorGamma);
     settings.setValue(SER_YUV444, enableYUV444);
     settings.setValue(SER_VIDEOCFG, static_cast<int>(videoCodecConfig));
     settings.remove("pyrowavecompression");

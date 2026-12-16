@@ -7,6 +7,7 @@
 #include "../videothreadpriority.h"
 
 #include "streaming/session.h"
+#include "settings/streamingpreferences.h"
 #include "streaming/streamutils.h"
 #include "streaming/video/vrrrenderpolicy.h"
 
@@ -255,6 +256,101 @@ void PlVkRenderer::overlayUploadComplete(void* opaque)
     SDL_FreeSurface((SDL_Surface*)opaque);
 }
 
+
+namespace {
+
+// RCAS sharpening + color correction, ported from Taylor's Starwire fork
+// (Tayohka/Starwire, feature/video-sharpening). One libplacebo user-shader
+// pass at PREOUTPUT: after scaling and color management to the target, so
+// SDR output from an HDR stream is already tone mapped and grades the same
+// as SDR, exactly like Starwire grading after tone mapping. HDR targets
+// (PQ/HLG/scRGB/linear) bypass the hook in C++ instead of grading PQ-encoded
+// values around the wrong pivot. Overlays blend after this stage and are
+// not graded. Neutral settings never attach the hook at all.
+//
+// RCAS is Robust Contrast Adaptive Sharpening from AMD FidelityFX Super
+// Resolution 1.0 (Copyright (c) 2021 Advanced Micro Devices, Inc., MIT
+// licence): five-tap cross, lobe from luma only, one weight for all three
+// channels so hues do not shift, peak neighbour weight -1/8 at full
+// strength. Flat areas are unchanged (weights sum to one).
+const char kPictureAdjustShader[] = R"HOOK(
+//!PARAM rcas_strength
+//!DESC RCAS sharpening strength
+//!TYPE float
+//!MINIMUM 0.0
+//!MAXIMUM 1.0
+0.0
+
+//!PARAM color_contrast
+//!DESC Contrast (1.0 is neutral)
+//!TYPE float
+//!MINIMUM 0.5
+//!MAXIMUM 1.5
+1.0
+
+//!PARAM color_saturation
+//!DESC Saturation (1.0 is neutral)
+//!TYPE float
+//!MINIMUM 0.0
+//!MAXIMUM 2.0
+1.0
+
+//!PARAM color_gamma
+//!DESC Gamma (1.0 is neutral, above 1.0 opens dark areas)
+//!TYPE float
+//!MINIMUM 0.5
+//!MAXIMUM 2.0
+1.0
+
+//!HOOK PREOUTPUT
+//!BIND HOOKED
+//!DESC RCAS sharpening and color correction
+
+vec3 rcasSharpen(vec3 b, vec3 d, vec3 e, vec3 f, vec3 h, float sharpness)
+{
+    const vec3 lumaWeights = vec3(0.2126, 0.7152, 0.0722);
+    float mn = min(min(dot(b, lumaWeights), dot(d, lumaWeights)),
+                   min(dot(e, lumaWeights), min(dot(f, lumaWeights), dot(h, lumaWeights))));
+    float mx = max(max(dot(b, lumaWeights), dot(d, lumaWeights)),
+                   max(dot(e, lumaWeights), max(dot(f, lumaWeights), dot(h, lumaWeights))));
+    float lobe = max(min(mn, 2.0 - mx) / max(mx, 1e-4), 0.0);
+    lobe = sqrt(lobe);
+    float w = lobe * (-0.125 * sharpness);
+    return (b * w + d * w + f * w + h * w + e) / (1.0 + 4.0 * w);
+}
+
+vec4 hook()
+{
+    vec4 color = HOOKED_texOff(0);
+    if (rcas_strength > 0.0) {
+        vec3 b = HOOKED_texOff(vec2(0.0, -1.0)).rgb;
+        vec3 d = HOOKED_texOff(vec2(-1.0, 0.0)).rgb;
+        vec3 f = HOOKED_texOff(vec2(1.0, 0.0)).rgb;
+        vec3 h = HOOKED_texOff(vec2(0.0, 1.0)).rgb;
+        color.rgb = rcasSharpen(b, d, color.rgb, f, h, rcas_strength);
+    }
+    if (color_contrast != 1.0) {
+        color.rgb = (color.rgb - 0.5) * color_contrast + 0.5;
+    }
+    if (color_saturation != 1.0) {
+        float luma = dot(color.rgb, vec3(0.2126, 0.7152, 0.0722));
+        color.rgb = mix(vec3(luma), color.rgb, color_saturation);
+    }
+    if (color_gamma != 1.0) {
+        color.rgb = pow(max(color.rgb, 0.0), vec3(1.0 / color_gamma));
+    }
+    return color;
+}
+)HOOK";
+
+bool pictureAdjustIsHdrTarget(pl_color_transfer transfer)
+{
+    return transfer == PL_COLOR_TRC_PQ || transfer == PL_COLOR_TRC_HLG ||
+           transfer == PL_COLOR_TRC_SCRGB || transfer == PL_COLOR_TRC_LINEAR;
+}
+
+} // namespace
+
 PlVkRenderer::PlVkRenderer(AVHWDeviceType hwDeviceType, IFFmpegRenderer *backendRenderer) :
     IFFmpegRenderer(RendererType::Vulkan),
     m_Backend(backendRenderer),
@@ -364,6 +460,10 @@ PlVkRenderer::~PlVkRenderer()
             for (auto& texture : m_DeferredTextures) pl_tex_destroy(m_Vulkan->gpu, &texture);
         }
 #endif
+        // The picture hook was parsed against this GPU; release it while
+        // the GPU is still alive (destroying after pl_vulkan_destroy()
+        // would be a use-after-free).
+        pl_mpv_user_shader_destroy(&m_PictureHook);
         pl_renderer_destroy(&m_Renderer);
         pl_swapchain_destroy(&m_Swapchain);
 #ifdef Q_OS_DARWIN
@@ -3027,7 +3127,72 @@ bool PlVkRenderer::renderMappedImage(pl_renderer renderer, const pl_frame& sourc
 
     targetFrame.num_overlays = int(overlays.size());
     targetFrame.overlays = overlays.data();
-    return pl_render_image(renderer, &source, &targetFrame, &params);
+
+    // RCAS sharpening + color correction. Preferences are re-read every
+    // frame (four ints) so a settings change applies without reconnecting;
+    // neutral settings attach no hook and cost nothing. An existing hook
+    // (FSR Frame Smoothing at the RGB stage) is kept alongside ours.
+    pl_render_params renderParams = params;
+    const pl_hook* hooks[2] = {};
+    int numHooks = 0;
+    for (int i = 0; i < params.num_hooks && numHooks < 2; i++) {
+        hooks[numHooks++] = params.hooks[i];
+    }
+    const StreamingPreferences* prefs = StreamingPreferences::get();
+    const bool pictureAdjustActive = prefs != nullptr &&
+        (prefs->rcasSharpening != 0 || prefs->colorContrast != 100 ||
+         prefs->colorSaturation != 100 || prefs->colorGamma != 100);
+    if (pictureAdjustActive && numHooks < 2 && m_Vulkan != nullptr) {
+        if (pictureAdjustIsHdrTarget(targetFrame.color.transfer)) {
+            if (!m_PictureHookHdrBypassLogged) {
+                m_PictureHookHdrBypassLogged = true;
+                SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                            "RCAS/color: bypassed for HDR output target (transfer %d); "
+                            "grading runs on SDR output only",
+                            int(targetFrame.color.transfer));
+            }
+        }
+        else {
+            if (m_PictureHook == nullptr && !m_PictureHookParseFailed) {
+                m_PictureHook = pl_mpv_user_shader_parse(
+                    m_Vulkan->gpu, kPictureAdjustShader,
+                    sizeof(kPictureAdjustShader) - 1);
+                if (m_PictureHook == nullptr) {
+                    m_PictureHookParseFailed = true;
+                    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                                 "RCAS/color: libplacebo user shader failed to parse; "
+                                 "picture adjustment disabled for this session");
+                }
+                else {
+                    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                                "RCAS/color: picture adjustment hook active "
+                                "(sharpening %d%%, contrast %d%%, saturation %d%%, gamma %d%%)",
+                                prefs->rcasSharpening, prefs->colorContrast,
+                                prefs->colorSaturation, prefs->colorGamma);
+                }
+            }
+            if (m_PictureHook != nullptr) {
+                for (int i = 0; i < m_PictureHook->num_parameters; i++) {
+                    const pl_hook_par& par = m_PictureHook->parameters[i];
+                    if (par.data == nullptr) continue;
+                    if (SDL_strcmp(par.name, "rcas_strength") == 0)
+                        par.data->f = prefs->rcasSharpening / 100.0f;
+                    else if (SDL_strcmp(par.name, "color_contrast") == 0)
+                        par.data->f = prefs->colorContrast / 100.0f;
+                    else if (SDL_strcmp(par.name, "color_saturation") == 0)
+                        par.data->f = prefs->colorSaturation / 100.0f;
+                    else if (SDL_strcmp(par.name, "color_gamma") == 0)
+                        par.data->f = prefs->colorGamma / 100.0f;
+                }
+                hooks[numHooks++] = m_PictureHook;
+            }
+        }
+    }
+    if (numHooks > 0) {
+        renderParams.hooks = hooks;
+        renderParams.num_hooks = numHooks;
+    }
+    return pl_render_image(renderer, &source, &targetFrame, &renderParams);
 }
 
 void PlVkRenderer::renderFrame(AVFrame *frame)
