@@ -299,7 +299,7 @@ void StreamingPreferences::reload()
     penTabletSwapBarrelButtons = settings.value(SER_PENTABLETSWAPBARREL, false).toBool();
     penTabletSendHover = settings.value(SER_PENTABLETHOVER, true).toBool();
     mouseJitterFilterEnabled = settings.value(SER_MOUSEJITTERFILTERENABLED, true).toBool();
-    mouseJitterFilterThreshold = qBound(1, settings.value(SER_MOUSEJITTERFILTERTHRESHOLD, 3).toInt(), 8);
+    mouseJitterFilterThreshold = qBound(1, settings.value(SER_MOUSEJITTERFILTERTHRESHOLD, 4).toInt(), 12);
     audioConfig = static_cast<AudioConfig>(settings.value(SER_AUDIOCFG,
                                                   static_cast<int>(AudioConfig::AC_STEREO)).toInt());
     videoCodecConfig = static_cast<VideoCodecConfig>(settings.value(SER_VIDEOCFG,

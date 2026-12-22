@@ -2410,7 +2410,7 @@ FocusScope {
                     editor: ConsoleSlider {
                         enabled: mouseJitterFilterCheck.checked
                         from: 1
-                        to: 8
+                        to: 12
                         stepSize: 1
                         snapMode: Slider.SnapAlways
                         value: StreamingPreferences.mouseJitterFilterThreshold
@@ -2418,7 +2418,7 @@ FocusScope {
                         onMoved: StreamingPreferences.mouseJitterFilterThreshold = Math.round(value)
                         onSettingsCommitted: function(value) { StreamingPreferences.mouseJitterFilterThreshold = Math.round(value) }
                     }
-                    description: qsTr("Movement smaller than this is held back as jitter. 3 px covers typical resting-finger noise; raise it if the cursor still trembles, lower it if slow aiming feels sticky.")
+                    description: qsTr("Movement smaller than this is held back as jitter. 4 px covers typical resting-finger noise; raise it (5 px or more) if the cursor still trembles, lower it if slow aiming feels sticky.")
                 }
             }
         }

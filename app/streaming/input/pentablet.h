@@ -13,15 +13,19 @@
 // absolutely onto the local screen, which otherwise warps the local cursor
 // onto whatever local UI sits under the pen position (e.g. an on-screen
 // keyboard) and steals it from the stream. Only the pen device is grabbed;
-// the touchscreen and every other input device are untouched.
+// the touchscreen and every other input device are untouched. Which device
+// counts as the pen is decided by PenTabletSelection scoring below, not by
+// event-node order: touchscreen controllers can expose pen-like nodes.
 //
 // On non-Linux platforms this is a no-op stub.
 #pragma once
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <string>
 
 struct PenTabletConfig {
     bool enabled = true;
@@ -131,6 +135,121 @@ inline int tiltDegrees(double tiltX, double tiltY, double tiltRangeMax)
 
 } // namespace PenTabletMath
 
+// Pure device-selection scoring, kept free of evdev so it can be unit
+// tested standalone.
+//
+// Why scoring at all: the basic capability probe (ABS_X/Y/PRESSURE +
+// BTN_TOOL_PEN, no ABS_MT_SLOT) is NOT unique to graphics tablets. The
+// Steam Deck's FocalTech touchscreen controller exposes a node
+// ("FTS3528:00 2808:1015 UNKNOWN") that passes it, and first-match-by-
+// event-number selection grabbed that node and ignored the real Wacom
+// (observed on-device Dec 22, 2026). Grabbing a touchscreen node is
+// doubly bad: pen forwarding gets finger noise, and local finger input
+// (on-screen keyboard) is stolen from the compositor.
+//
+// So candidates are scored on how tablet-like they are, the best score
+// wins (ties break toward the lower event number, i.e. scan order), and
+// a candidate below kAcceptThreshold is never grabbed at all: the
+// reader keeps rescanning instead, because a real tablet may connect
+// later (Bluetooth tablets routinely wake mid-stream). Leaving a weak
+// candidate with the compositor is the safe failure mode.
+namespace PenTabletSelection {
+
+struct Candidate {
+    std::string name;
+    uint16_t vendorId = 0;
+    bool hasStylusButton = false;       // BTN_STYLUS
+    bool hasSecondStylusButton = false; // BTN_STYLUS2
+    bool hasDistance = false;           // ABS_DISTANCE (hover height)
+    bool hasTilt = false;               // ABS_TILT_X/Y
+    bool propDirect = false;            // INPUT_PROP_DIRECT
+    double pressureMaximum = 0.0;
+};
+
+struct Assessment {
+    int score = 0;
+    bool acceptable = false;
+};
+
+// A lone name hint ("pen" alone, +30) or pressure range alone is not
+// enough; a known tablet vendor (+60), or a name hint plus any real
+// pen hardware signal (stylus button/distance), clears this easily.
+inline constexpr int kAcceptThreshold = 40;
+
+inline std::string lowercased(const std::string& s)
+{
+    std::string out = s;
+    for (char& c : out) {
+        c = (char)std::tolower((unsigned char)c);
+    }
+    return out;
+}
+
+inline bool contains(const std::string& haystack, const char* needle)
+{
+    return haystack.find(needle) != std::string::npos;
+}
+
+inline Assessment assess(const Candidate& c)
+{
+    int score = 0;
+    const std::string name = lowercased(c.name);
+
+    // Vendor identity: the strongest single signal.
+    if (c.vendorId == 0x056a) {        // Wacom
+        score += 60;
+    }
+    else if (c.vendorId == 0x256c ||   // Huion / Gaomon
+             c.vendorId == 0x28bd) {   // XP-Pen
+        score += 50;
+    }
+
+    // Name hints. A real tablet's pen node almost always says so
+    // ("Wacom Intuos BT S Pen"); touchscreen controllers say things
+    // like "FTS3528:00 2808:1015 UNKNOWN" instead.
+    if (contains(name, "wacom")) score += 40;
+    if (contains(name, "huion") || contains(name, "xp-pen") ||
+        contains(name, "gaomon") || contains(name, "ugee") ||
+        contains(name, "veikk")) score += 30;
+    if (contains(name, "pen")) score += 30;
+    if (contains(name, "stylus")) score += 25;
+    if (contains(name, "tablet")) score += 25;
+    if (contains(name, "digitizer")) score += 20;
+
+    // Pen hardware signals a finger touchscreen node does not have.
+    if (c.hasStylusButton) score += 25;
+    if (c.hasSecondStylusButton) score += 10;
+    if (c.hasDistance) score += 20;
+    if (c.hasTilt) score += 10;
+
+    // Graphics tablets report thousands of pressure levels; touch
+    // controllers that fake a pressure axis usually report <= 255.
+    if (c.pressureMaximum >= 4096.0) score += 15;
+    else if (c.pressureMaximum >= 1024.0) score += 10;
+    else if (c.pressureMaximum >= 256.0) score += 5;
+
+    // Touchscreen-controller tells.
+    if (contains(name, "unknown")) score -= 60;
+    if (contains(name, "touchscreen") || contains(name, "touch screen")) score -= 50;
+    if (contains(name, "focaltech") || contains(name, "fts")) score -= 40;
+
+    // INPUT_PROP_DIRECT (0x01, "direct input devices") is set on BOTH
+    // touchscreens and real pen nodes (the Wacom Intuos BT S Pen
+    // reports PROP=1), so it must never exclude a device by itself.
+    // Only the combination direct + no stylus buttons reads as a
+    // finger touchscreen rather than a pen.
+    if (c.propDirect && !c.hasStylusButton && !c.hasSecondStylusButton) {
+        score -= 30;
+    }
+
+    Assessment result;
+    result.score = score;
+    result.acceptable = score >= kAcceptThreshold;
+    return result;
+}
+
+} // namespace PenTabletSelection
+
 class PenTabletForwarder {
 public:
     explicit PenTabletForwarder(const PenTabletConfig& config);
@@ -143,8 +262,10 @@ public:
     // focus change. Activating starts the reader (once) and grabs the
     // tablet; deactivating ends any stroke on the host, releases the grab
     // and closes the device so the pen works locally again. No-ops when
-    // disabled or when the host does not advertise pen support (in which
-    // case the tablet is never grabbed and old mouse behavior is kept).
+    // disabled in settings. While the host does not advertise pen support
+    // the tablet is never opened or grabbed (old mouse behavior is kept),
+    // but the reader keeps rechecking the host flags so forwarding can
+    // start if they appear after the first capture.
     void setActive(bool active);
 
     // Stop the reader thread, ending any stroke first. Idempotent. Must run

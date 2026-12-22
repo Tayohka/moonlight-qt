@@ -31,6 +31,10 @@ bool testBit(const unsigned long* bits, int bit)
 struct DeviceInfo {
     std::string path;
     std::string name;
+    uint16_t vendorId = 0;
+    uint16_t productId = 0;
+    int score = 0;
+    bool acceptable = false;
     PenTabletMath::AxisRange xAxis;
     PenTabletMath::AxisRange yAxis;
     PenTabletMath::AxisRange pressureAxis;
@@ -68,10 +72,14 @@ bool readAxis(int fd, int code, PenTabletMath::AxisRange& range)
     return range.maximum > range.minimum;
 }
 
-// A pen tablet has absolute X/Y/pressure axes and a pen tool. That excludes
-// touchscreens and touchpads (no BTN_TOOL_PEN) and multitouch nodes
-// (ABS_MT_SLOT), which must stay with the compositor so finger input on
-// local UI keeps working while the pen is grabbed.
+// Basic capability gate: absolute X/Y/pressure axes and a pen tool, no
+// multitouch slot. That excludes touchpads and multitouch nodes, which
+// must stay with the compositor so finger input on local UI keeps working
+// while the pen is grabbed. It does NOT uniquely identify a graphics
+// tablet, though: the Steam Deck's FocalTech touchscreen controller
+// exposes a node that passes this gate. Passing only makes a device a
+// candidate; PenTabletSelection scoring decides whether it is actually
+// a tablet worth grabbing.
 bool probeDevice(int fd, DeviceInfo& info)
 {
     unsigned long evBits[(EV_MAX + 8 * sizeof(unsigned long)) / (8 * sizeof(unsigned long))] = {};
@@ -112,6 +120,30 @@ bool probeDevice(int fd, DeviceInfo& info)
     if (ioctl(fd, EVIOCGNAME(sizeof(name)), name) >= 0) {
         info.name = name;
     }
+
+    input_id id = {};
+    if (ioctl(fd, EVIOCGID, &id) >= 0) {
+        info.vendorId = id.vendor;
+        info.productId = id.product;
+    }
+
+    unsigned long propBits[(INPUT_PROP_MAX + 8 * sizeof(unsigned long)) /
+                           (8 * sizeof(unsigned long))] = {};
+    bool propDirect = ioctl(fd, EVIOCGPROP(sizeof(propBits)), propBits) >= 0 &&
+                      testBit(propBits, INPUT_PROP_DIRECT);
+
+    PenTabletSelection::Candidate candidate;
+    candidate.name = info.name;
+    candidate.vendorId = info.vendorId;
+    candidate.hasStylusButton = testBit(keyBits, BTN_STYLUS);
+    candidate.hasSecondStylusButton = testBit(keyBits, BTN_STYLUS2);
+    candidate.hasDistance = info.hasDistance;
+    candidate.hasTilt = info.hasTilt;
+    candidate.propDirect = propDirect;
+    candidate.pressureMaximum = info.pressureAxis.maximum;
+    PenTabletSelection::Assessment assessment = PenTabletSelection::assess(candidate);
+    info.score = assessment.score;
+    info.acceptable = assessment.acceptable;
     return true;
 }
 
@@ -164,24 +196,32 @@ struct PenTabletForwarder::Impl {
     void setActive(bool active)
     {
         if (!config.enabled) {
+            if (active && !disabledLogged) {
+                disabledLogged = true;
+                SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                            "Pen tablet: forwarding disabled in settings, "
+                            "leaving the tablet as a mouse");
+            }
             return;
         }
         if (active && !threadStarted) {
-            // The host must advertise native pen/touch events. Without that,
-            // never grab the tablet: the pen keeps its old mouse behavior.
-            if (!(LiGetHostFeatureFlags() & LI_FF_PEN_TOUCH_EVENTS)) {
-                if (!hostUnsupportedLogged) {
-                    hostUnsupportedLogged = true;
-                    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                                "Pen tablet: host does not advertise pen support, "
-                                "leaving the tablet as a mouse");
-                }
-                return;
-            }
+            // Start the reader thread even if the host has not advertised
+            // pen support yet: feature flags can land after the first
+            // capture, and the reader rechecks them periodically (see
+            // run()). The tablet is only ever opened/grabbed while the
+            // host advertises LI_FF_PEN_TOUCH_EVENTS, so an unsupported
+            // host still keeps the old mouse behavior.
             threadStarted = true;
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "Pen tablet: reader starting (host feature flags 0x%x)",
+                        (unsigned)LiGetHostFeatureFlags());
             thread = std::thread(&Impl::run, this);
         }
-        desiredActive.store(active);
+        bool wasActive = desiredActive.exchange(active);
+        if (wasActive != active) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "Pen tablet: %s", active ? "activated" : "deactivated");
+        }
         wake();
     }
 
@@ -201,8 +241,37 @@ struct PenTabletForwarder::Impl {
     void run()
     {
         while (!stopRequested.load()) {
+            if (desiredActive.load()) {
+                // Rechecked every pass, not just at first activation:
+                // host feature flags may only appear after the first
+                // capture, and forwarding should then begin without the
+                // user toggling capture. While unsupported the tablet
+                // is never opened or grabbed.
+                unsigned flags = (unsigned)LiGetHostFeatureFlags();
+                bool supported = (flags & LI_FF_PEN_TOUCH_EVENTS) != 0;
+                if (supported != hostSupported) {
+                    hostSupported = supported;
+                    if (supported) {
+                        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                                    "Pen tablet: host advertises pen support "
+                                    "(feature flags 0x%x)", flags);
+                    }
+                    else {
+                        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                                    "Pen tablet: host does not advertise pen "
+                                    "support (feature flags 0x%x), leaving "
+                                    "the tablet as a mouse; rechecking", flags);
+                        closeDevice(true);
+                    }
+                }
+            }
+
+            if (!desiredActive.load() && fd >= 0) {
+                closeDevice(true);
+            }
+
             if (fd < 0) {
-                if (desiredActive.load()) {
+                if (desiredActive.load() && hostSupported) {
                     openDevice();
                 }
                 if (fd < 0) {
@@ -293,9 +362,14 @@ struct PenTabletForwarder::Impl {
             return atoi(a.c_str() + 5) < atoi(b.c_str() + 5);
         });
 
-        int chosenFd = -1;
-        DeviceInfo chosen;
-        int extraTablets = 0;
+        // Collect every candidate that passes the capability gate, then
+        // pick by score. First-match-by-event-number grabbed the Steam
+        // Deck's touchscreen controller node ahead of the real Wacom.
+        struct ScannedCandidate {
+            int fd;
+            DeviceInfo info;
+        };
+        std::vector<ScannedCandidate> candidates;
         int permissionDenied = 0;
         for (const std::string& node : nodes) {
             std::string path = "/dev/input/" + node;
@@ -312,24 +386,82 @@ struct PenTabletForwarder::Impl {
                 close(candidate);
                 continue;
             }
-            if (chosenFd < 0) {
-                chosenFd = candidate;
-                chosen = info;
+            candidates.push_back({candidate, info});
+        }
+
+        // Highest score wins; ties keep scan order (lowest event
+        // number), so selection is deterministic.
+        int chosenIndex = -1;
+        for (size_t i = 0; i < candidates.size(); i++) {
+            if (!candidates[i].info.acceptable) {
+                continue;
+            }
+            if (chosenIndex < 0 ||
+                candidates[i].info.score > candidates[chosenIndex].info.score) {
+                chosenIndex = (int)i;
+            }
+        }
+
+        // Log the full candidate picture whenever it changes, so a wrong
+        // or missing selection is diagnosable from the log alone without
+        // spamming every 1 s rescan.
+        std::string signature;
+        for (size_t i = 0; i < candidates.size(); i++) {
+            const DeviceInfo& info = candidates[i].info;
+            signature += info.path + "|" + info.name + "|" +
+                         std::to_string(info.score) + "|" +
+                         ((int)i == chosenIndex ? "chosen" :
+                          info.acceptable ? "outscored" : "rejected") + ";";
+        }
+        signature += "denied=" + std::to_string(permissionDenied);
+        if (signature != lastScanSignature) {
+            lastScanSignature = signature;
+            if (candidates.empty()) {
+                SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                            "Pen tablet: no pen candidates found "
+                            "(%d input devices denied access)%s",
+                            permissionDenied,
+                            permissionDenied > 0
+                                ? "; check /dev/input permissions or Flatpak "
+                                  "device access"
+                                : "");
+            }
+            for (size_t i = 0; i < candidates.size(); i++) {
+                const DeviceInfo& info = candidates[i].info;
+                SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                            "Pen tablet: candidate %s (%s) vendor %04x "
+                            "product %04x score %d: %s",
+                            info.name.c_str(), info.path.c_str(),
+                            info.vendorId, info.productId, info.score,
+                            (int)i == chosenIndex ? "chosen" :
+                            info.acceptable ? "acceptable but outscored" :
+                            "rejected (below tablet threshold, likely a "
+                            "touchscreen; left with the compositor)");
+            }
+            if (chosenIndex < 0 && !candidates.empty()) {
+                SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                            "Pen tablet: no acceptable tablet yet, "
+                            "rescanning (a Bluetooth tablet may connect later)");
+            }
+        }
+
+        int chosenFd = -1;
+        DeviceInfo chosen;
+        int extraTablets = 0;
+        for (size_t i = 0; i < candidates.size(); i++) {
+            if ((int)i == chosenIndex) {
+                chosenFd = candidates[i].fd;
+                chosen = candidates[i].info;
             }
             else {
-                extraTablets++;
-                close(candidate);
+                if (candidates[i].info.acceptable) {
+                    extraTablets++;
+                }
+                close(candidates[i].fd);
             }
         }
 
         if (chosenFd < 0) {
-            if (permissionDenied > 0 && !scanFailureLogged) {
-                scanFailureLogged = true;
-                SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                            "Pen tablet: no readable pen tablet found (%d input devices "
-                            "denied access; check /dev/input permissions or Flatpak "
-                            "device access)", permissionDenied);
-            }
             return;
         }
         scanFailureLogged = false;
@@ -347,7 +479,8 @@ struct PenTabletForwarder::Impl {
         pendingInitial = true;
 
         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                    "Pen tablet: using %s (%s)%s", device.name.c_str(), device.path.c_str(),
+                    "Pen tablet: using %s (%s) score %d%s",
+                    device.name.c_str(), device.path.c_str(), device.score,
                     extraTablets > 0 ? " (additional pen tablets ignored)" : "");
 
         if (config.grabWhileStreaming) {
@@ -597,7 +730,7 @@ struct PenTabletForwarder::Impl {
     PenTabletConfig config;
     std::thread thread;
     bool threadStarted = false;
-    bool hostUnsupportedLogged = false;
+    bool disabledLogged = false;
     std::atomic<bool> desiredActive{false};
     std::atomic<bool> stopRequested{false};
     int wakePipe[2] = {-1, -1};
@@ -606,6 +739,8 @@ struct PenTabletForwarder::Impl {
     int fd = -1;
     bool grabbed = false;
     bool scanFailureLogged = false;
+    bool hostSupported = false;
+    std::string lastScanSignature;
     DeviceInfo device;
     PenState state;
     PenState prevFrame;

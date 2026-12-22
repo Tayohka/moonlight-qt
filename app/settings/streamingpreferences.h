@@ -373,7 +373,7 @@ public:
     bool penTabletSendHover = true;
     // Micro-jitter filter for the mouse path (see streaming/input/mousejitterfilter.h)
     bool mouseJitterFilterEnabled = true;
-    int mouseJitterFilterThreshold = 3; // pixels, 1-8
+    int mouseJitterFilterThreshold = 4; // pixels, 1-12
 
 private:
     VrrTimingOptions m_VrrTimingOptions = VrrTimingOptions::preset(1);
