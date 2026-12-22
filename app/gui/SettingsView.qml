@@ -2387,6 +2387,140 @@ FocusScope {
         }
 
         ConsoleSettingsSection {
+            id: penTabletSettingsGroupBox
+            readonly property int settingsCategory: 2
+            visible: (settingsShell.indexing || settingsShell.category === settingsCategory) && Qt.platform.os === "linux"
+            width: (parent.width - (parent.leftPadding + parent.rightPadding))
+            padding: Style.px(0, settingsShell.Window.window)
+            title: qsTr("Pen tablet")
+            font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
+
+            Column {
+                anchors.fill: parent
+                spacing: 0
+
+                ConsoleCheckBox {
+                    id: penTabletCheck
+                    hoverEnabled: true
+                    width: parent.width
+                    text: qsTr("Forward pen tablet input to the host")
+                    font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
+                    checked: StreamingPreferences.penTabletEnabled
+                    onCheckedChanged: {
+                        StreamingPreferences.penTabletEnabled = checked
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 10000
+                    ToolTip.visible: !settingsShell.desktopPreferences && hovered
+                    ToolTip.text: qsTr("Sends a locally connected graphics tablet (such as a Wacom) to the host as a real pen with pressure, hover and barrel buttons, instead of as a mouse. Requires a host with native pen support. Changes take effect at the start of the next stream.")
+                }
+
+                ConsoleCheckBox {
+                    id: penTabletGrabCheck
+                    hoverEnabled: true
+                    width: parent.width
+                    enabled: penTabletCheck.checked
+                    text: qsTr("Grab the tablet while streaming")
+                    font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
+                    checked: StreamingPreferences.penTabletGrab
+                    onCheckedChanged: {
+                        StreamingPreferences.penTabletGrab = checked
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 10000
+                    ToolTip.visible: !settingsShell.desktopPreferences && hovered
+                    ToolTip.text: qsTr("Keeps the pen exclusive to the stream while input is captured, so it cannot move the local cursor or tap local windows such as an on-screen keyboard. Use a finger for local UI; the touchscreen is not grabbed. Ungrabbing input (Ctrl+Alt+Shift+Z) or switching windows releases the tablet.")
+                }
+
+                ConsoleSettingRow {
+                    width: parent.width
+                    labelItem: ConsoleText { text: qsTr("Tablet area mapping") }
+                    description: qsTr("Fit crops the tablet area to the stream's aspect ratio so circles stay circles. Stretch maps the whole tablet onto the whole stream.")
+                    editor: AutoResizingComboBox {
+                        id: penTabletMappingComboBox
+                        enabled: penTabletCheck.checked
+                        textRole: "text"
+                        model: ListModel {
+                            ListElement { text: qsTr("Fit to stream"); val: StreamingPreferences.PTM_FIT }
+                            ListElement { text: qsTr("Stretch"); val: StreamingPreferences.PTM_STRETCH }
+                        }
+                        Component.onCompleted: {
+                            for (var i = 0; i < count; ++i) {
+                                if (model.get(i).val === StreamingPreferences.penTabletMapping) { currentIndex = i; break }
+                            }
+                            recalculateWidth()
+                        }
+                        onActivated: StreamingPreferences.penTabletMapping = model.get(currentIndex).val
+                    }
+                }
+
+                ConsoleSettingRow {
+                    width: parent.width
+                    labelItem: ConsoleText {
+                        text: qsTr("Pressure sensitivity")
+                        font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
+                    }
+                    editor: ConsoleSlider {
+                        enabled: penTabletCheck.checked
+                        from: 50
+                        to: 200
+                        stepSize: 1
+                        snapMode: Slider.SnapAlways
+                        value: StreamingPreferences.penTabletPressure
+                        valueText: qsTr("%1%").arg(Math.round(value))
+                        onMoved: StreamingPreferences.penTabletPressure = Math.round(value)
+                        onSettingsCommitted: function(value) { StreamingPreferences.penTabletPressure = Math.round(value) }
+                    }
+                    description: qsTr("Scales pen pressure before it is sent to the host. 100% is unscaled.")
+                }
+
+                ConsoleCheckBox {
+                    id: penTabletHoverCheck
+                    hoverEnabled: true
+                    width: parent.width
+                    enabled: penTabletCheck.checked
+                    text: qsTr("Send hover position")
+                    font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
+                    checked: StreamingPreferences.penTabletSendHover
+                    onCheckedChanged: {
+                        StreamingPreferences.penTabletSendHover = checked
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 5000
+                    ToolTip.visible: !settingsShell.desktopPreferences && hovered
+                    ToolTip.text: qsTr("Moves the host cursor while the pen hovers over the tablet, so you can see where a tap will land. Barrel buttons are sent either way.")
+                }
+
+                ConsoleCheckBox {
+                    id: penTabletRotateCheck
+                    width: parent.width
+                    enabled: penTabletCheck.checked
+                    text: qsTr("Rotate tablet 180 degrees (left-handed)")
+                    font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
+                    checked: StreamingPreferences.penTabletRotate180
+                    onCheckedChanged: {
+                        StreamingPreferences.penTabletRotate180 = checked
+                    }
+                }
+
+                ConsoleCheckBox {
+                    id: penTabletSwapBarrelCheck
+                    width: parent.width
+                    enabled: penTabletCheck.checked
+                    text: qsTr("Swap pen barrel buttons")
+                    font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
+                    checked: StreamingPreferences.penTabletSwapBarrelButtons
+                    onCheckedChanged: {
+                        StreamingPreferences.penTabletSwapBarrelButtons = checked
+                    }
+                }
+            }
+        }
+
+        ConsoleSettingsSection {
             id: gamepadSettingsGroupBox
             readonly property int settingsCategory: 2
             visible: settingsShell.indexing || settingsShell.category === settingsCategory

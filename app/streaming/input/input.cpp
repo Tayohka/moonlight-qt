@@ -268,10 +268,33 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
         m_SteamController = new SteamControllerRunner(config, prefs.steamControllerRumbleHold, m_SteamHost);
     }
 #endif
+
+    // Pen tablet settings are snapshotted here like the other input
+    // preferences, so changes take effect at the next stream. The reader
+    // itself starts lazily on the first input capture, once the connection
+    // exists and the host's pen support is known.
+    PenTabletConfig penConfig;
+    penConfig.enabled = prefs.penTabletEnabled;
+    penConfig.grabWhileStreaming = prefs.penTabletGrab;
+    penConfig.fitMapping = prefs.penTabletMapping == StreamingPreferences::PTM_FIT;
+    penConfig.rotate180 = prefs.penTabletRotate180;
+    penConfig.swapBarrelButtons = prefs.penTabletSwapBarrelButtons;
+    penConfig.sendHover = prefs.penTabletSendHover;
+    penConfig.pressurePercent = prefs.penTabletPressure;
+    penConfig.streamWidth = streamWidth;
+    penConfig.streamHeight = streamHeight;
+    m_PenTablet.reset(new PenTabletForwarder(penConfig));
 }
 
 SdlInputHandler::~SdlInputHandler()
 {
+    // End any pen stroke and release the tablet grab before anything else
+    // tears down; this runs before LiStopConnection().
+    if (m_PenTablet) {
+        m_PenTablet->shutdown();
+        m_PenTablet.reset();
+    }
+
 #if HAVE_STEAM_CONTROLLER_DRIVER
     // Nothing more goes to the host from the driver threads, then the stop sequence (motors
     // off, lizard mode back on) runs before the devices close. This precedes LiStopConnection().
@@ -410,8 +433,19 @@ void SdlInputHandler::notifyMouseLeave()
     }
 }
 
+void SdlInputHandler::updatePenTabletState()
+{
+    if (m_PenTablet) {
+        m_PenTablet->setActive(m_PenCaptureWanted && m_PenWindowFocused);
+    }
+}
+
 void SdlInputHandler::notifyFocusLost()
 {
+    // Hand the pen back to the local desktop while another window has focus.
+    m_PenWindowFocused = false;
+    updatePenTabletState();
+
     // Release mouse cursor when another window is activated (e.g. by using ALT+TAB).
     // This lets user to interact with our window's title bar and with the buttons in it.
     // Doing this while the window is full-screen breaks the transition out of FS
@@ -434,6 +468,9 @@ void SdlInputHandler::notifyFocusLost()
 
 void SdlInputHandler::notifyFocusGained()
 {
+    m_PenWindowFocused = true;
+    updatePenTabletState();
+
 #if HAVE_STEAM_CONTROLLER_DRIVER
     if (m_SteamHost != nullptr) {
         SteamControllerHost::notifyWindowFocus(true, m_BackgroundGamepad);
@@ -554,6 +591,11 @@ void SdlInputHandler::setCaptureActive(bool active)
 
     // Now update the keyboard grab
     updateKeyboardGrabState();
+
+    // The pen tablet follows input capture (including the
+    // Ctrl+Alt+Shift+Z ungrab combo, which lands here).
+    m_PenCaptureWanted = active;
+    updatePenTabletState();
 }
 
 void SdlInputHandler::handleTouchFingerEvent(SDL_TouchFingerEvent* event)

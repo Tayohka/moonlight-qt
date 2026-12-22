@@ -6,6 +6,7 @@
 #include "SDL_compat.h"
 #include "dualsensetriggers.h"
 #include "steamcontroller/steamcontrollersdl.h"
+#include "pentablet.h"
 
 #include <memory>
 
@@ -183,6 +184,8 @@ private:
     void steamControllerDisconnected(int linkId, int generation);
 #endif
 
+    void updatePenTabletState();
+
     void handleAbsoluteFingerEvent(SDL_TouchFingerEvent* event);
 
     void emulateAbsoluteFingerEvent(SDL_TouchFingerEvent* event);
@@ -255,6 +258,12 @@ private:
     bool m_AbsoluteMouseMode;
     bool m_AbsoluteTouchMode;
     bool m_DisabledTouchFeedback;
+
+    // Pen tablet forwarding (Linux evdev; no-op elsewhere). Active only
+    // while input is captured and the stream window has focus.
+    std::unique_ptr<PenTabletForwarder> m_PenTablet;
+    bool m_PenCaptureWanted = false;
+    bool m_PenWindowFocused = true;
 
     SDL_TouchFingerEvent m_TouchDownEvent[MAX_FINGERS];
     SDL_TimerID m_LeftButtonReleaseTimer;

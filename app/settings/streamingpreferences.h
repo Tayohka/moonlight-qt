@@ -174,6 +174,14 @@ public:
     };
     Q_ENUM(SteamControllerGrips);
 
+    // How a local pen tablet's active area maps onto the stream (Linux only)
+    enum PenTabletMapping
+    {
+        PTM_FIT,     // Crop the tablet area, centered, to the stream aspect ratio
+        PTM_STRETCH, // Map the full tablet area onto the full stream
+    };
+    Q_ENUM(PenTabletMapping);
+
     Q_PROPERTY(int width MEMBER width NOTIFY displayModeChanged)
     Q_PROPERTY(int height MEMBER height NOTIFY displayModeChanged)
     Q_PROPERTY(int fps MEMBER fps NOTIFY displayModeChanged)
@@ -258,6 +266,13 @@ public:
     Q_PROPERTY(int steamControllerHapticBoost MEMBER steamControllerHapticBoost NOTIFY steamControllerChanged)
     Q_PROPERTY(int steamControllerHapticPulseScale MEMBER steamControllerHapticPulseScale NOTIFY steamControllerChanged)
     Q_PROPERTY(int steamControllerHapticMasterGain MEMBER steamControllerHapticMasterGain NOTIFY steamControllerChanged)
+    Q_PROPERTY(bool penTabletEnabled MEMBER penTabletEnabled NOTIFY penTabletChanged)
+    Q_PROPERTY(bool penTabletGrab MEMBER penTabletGrab NOTIFY penTabletChanged)
+    Q_PROPERTY(PenTabletMapping penTabletMapping MEMBER penTabletMapping NOTIFY penTabletChanged)
+    Q_PROPERTY(int penTabletPressure MEMBER penTabletPressure NOTIFY penTabletChanged)
+    Q_PROPERTY(bool penTabletRotate180 MEMBER penTabletRotate180 NOTIFY penTabletChanged)
+    Q_PROPERTY(bool penTabletSwapBarrelButtons MEMBER penTabletSwapBarrelButtons NOTIFY penTabletChanged)
+    Q_PROPERTY(bool penTabletSendHover MEMBER penTabletSendHover NOTIFY penTabletChanged)
     Q_PROPERTY(Language language MEMBER language NOTIFY languageChanged);
 
     Q_INVOKABLE bool retranslate();
@@ -346,6 +361,14 @@ public:
     int steamControllerHapticBoost;       // dB added to Steam's 0x82 tick/click gain byte (0, 6, 12, 20)
     int steamControllerHapticPulseScale;  // percent of the 0x81 pulse on-time (100, 150, 200, 300)
     int steamControllerHapticMasterGain;  // dB written as setting 76 in the link settings (0 = not written, 6, 12)
+    // Pen tablet forwarding (Linux evdev reader; see streaming/input/pentablet.h)
+    bool penTabletEnabled = true;
+    bool penTabletGrab = true;
+    PenTabletMapping penTabletMapping = PTM_FIT;
+    int penTabletPressure = 100; // percent, 50-200
+    bool penTabletRotate180 = false;
+    bool penTabletSwapBarrelButtons = false;
+    bool penTabletSendHover = true;
 
 private:
     VrrTimingOptions m_VrrTimingOptions = VrrTimingOptions::preset(1);
@@ -400,6 +423,7 @@ signals:
     void swapFaceButtonsChanged();
     void captureSysKeysModeChanged();
     void steamControllerChanged();
+    void penTabletChanged();
     void keepAwakeChanged();
     void languageChanged();
     void rendererSelectionChanged();

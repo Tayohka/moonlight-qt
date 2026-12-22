@@ -84,6 +84,13 @@
 #define SER_STEAMCONTROLLERHAPTICBOOST "steamcontrollerhapticboost"
 #define SER_STEAMCONTROLLERHAPTICPULSESCALE "steamcontrollerhapticpulsescale"
 #define SER_STEAMCONTROLLERHAPTICMASTERGAIN "steamcontrollerhapticmastergain"
+#define SER_PENTABLETENABLED "pentabletenabled"
+#define SER_PENTABLETGRAB "pentabletgrab"
+#define SER_PENTABLETMAPPING "pentabletmapping"
+#define SER_PENTABLETPRESSURE "pentabletpressure"
+#define SER_PENTABLETROTATE180 "pentabletrotate180"
+#define SER_PENTABLETSWAPBARREL "pentabletswapbarrelbuttons"
+#define SER_PENTABLETHOVER "pentabletsendhover"
 #define SER_KEEPAWAKE "keepawake"
 #define SER_LANGUAGE "language"
 #define SER_RENDERER "renderer"
@@ -280,6 +287,15 @@ void StreamingPreferences::reload()
     steamControllerHapticBoost = qBound(0, settings.value(SER_STEAMCONTROLLERHAPTICBOOST, 0).toInt(), 30);
     steamControllerHapticPulseScale = qBound(100, settings.value(SER_STEAMCONTROLLERHAPTICPULSESCALE, 100).toInt(), 400);
     steamControllerHapticMasterGain = qBound(0, settings.value(SER_STEAMCONTROLLERHAPTICMASTERGAIN, 0).toInt(), 24);
+    penTabletEnabled = settings.value(SER_PENTABLETENABLED, true).toBool();
+    penTabletGrab = settings.value(SER_PENTABLETGRAB, true).toBool();
+    penTabletMapping = static_cast<PenTabletMapping>(qBound(0, settings.value(SER_PENTABLETMAPPING,
+                                                             static_cast<int>(PenTabletMapping::PTM_FIT)).toInt(),
+                                                             static_cast<int>(PenTabletMapping::PTM_STRETCH)));
+    penTabletPressure = qBound(50, settings.value(SER_PENTABLETPRESSURE, 100).toInt(), 200);
+    penTabletRotate180 = settings.value(SER_PENTABLETROTATE180, false).toBool();
+    penTabletSwapBarrelButtons = settings.value(SER_PENTABLETSWAPBARREL, false).toBool();
+    penTabletSendHover = settings.value(SER_PENTABLETHOVER, true).toBool();
     audioConfig = static_cast<AudioConfig>(settings.value(SER_AUDIOCFG,
                                                   static_cast<int>(AudioConfig::AC_STEREO)).toInt());
     videoCodecConfig = static_cast<VideoCodecConfig>(settings.value(SER_VIDEOCFG,
@@ -549,6 +565,13 @@ void StreamingPreferences::save()
     settings.setValue(SER_STEAMCONTROLLERHAPTICBOOST, steamControllerHapticBoost);
     settings.setValue(SER_STEAMCONTROLLERHAPTICPULSESCALE, steamControllerHapticPulseScale);
     settings.setValue(SER_STEAMCONTROLLERHAPTICMASTERGAIN, steamControllerHapticMasterGain);
+    settings.setValue(SER_PENTABLETENABLED, penTabletEnabled);
+    settings.setValue(SER_PENTABLETGRAB, penTabletGrab);
+    settings.setValue(SER_PENTABLETMAPPING, static_cast<int>(penTabletMapping));
+    settings.setValue(SER_PENTABLETPRESSURE, penTabletPressure);
+    settings.setValue(SER_PENTABLETROTATE180, penTabletRotate180);
+    settings.setValue(SER_PENTABLETSWAPBARREL, penTabletSwapBarrelButtons);
+    settings.setValue(SER_PENTABLETHOVER, penTabletSendHover);
 }
 
 void StreamingPreferences::setDiagnosticsStatus(const QString& message)
