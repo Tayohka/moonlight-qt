@@ -2398,7 +2398,7 @@ FocusScope {
                     ToolTip.delay: 1000
                     ToolTip.timeout: 10000
                     ToolTip.visible: !settingsShell.desktopPreferences && hovered
-                    ToolTip.text: qsTr("Holds back tiny mouse movements instead of sending them immediately, so a resting finger on a trackpad does not make the host cursor tremble and pressing the pad to click does not hop the cursor off target. Deliberate movement is sent in full as soon as it exceeds the strength below, and slow movement follows within a fraction of a second. Applies to mouse input only, not pen or touchscreen. Changes take effect at the start of the next stream.")
+                    ToolTip.text: qsTr("Holds back tiny mouse movements instead of sending them immediately, so a resting finger on a trackpad does not make the host cursor tremble and pressing the pad to click does not hop the cursor off target. Movement slower than a rate set by the strength below is held back indefinitely, so resting creep does not step the cursor over a long hold; deliberate movement above that rate is sent in full and then follows 1:1. Applies to mouse input only, not pen or touchscreen. Changes take effect at the start of the next stream.")
                 }
 
                 ConsoleSettingRow {
@@ -2418,7 +2418,7 @@ FocusScope {
                         onMoved: StreamingPreferences.mouseJitterFilterThreshold = Math.round(value)
                         onSettingsCommitted: function(value) { StreamingPreferences.mouseJitterFilterThreshold = Math.round(value) }
                     }
-                    description: qsTr("Movement smaller than this is held back as jitter. 4 px covers typical resting-finger noise; raise it (5 px or more) if the cursor still trembles, lower it if slow aiming feels sticky.")
+                    description: qsTr("Higher strength holds back faster resting creep (5 px holds back creep under about 16 px/s) but needs faster movement to start following; lower it if slow aiming feels sticky.")
                 }
             }
         }

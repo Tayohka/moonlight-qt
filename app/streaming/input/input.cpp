@@ -470,11 +470,11 @@ void SdlInputHandler::armMouseJitterTimerLocked()
     if (delay < 0) {
         return;
     }
-    // One-shot flush at the filter deadline. The session event loop can
-    // sleep up to a second in SDL_WaitEventTimeout when no events arrive,
-    // so it cannot drive the ~120 ms timeout; SDL timers already send
-    // input from their thread elsewhere in this handler (drag, gamepad
-    // mouse emulation).
+    // The filter no longer flushes on a timer (held motion is never
+    // sent just because time passed; see mousejitterfilter.h), so
+    // hasPending()/msUntilFlush() currently keep this timer unarmed.
+    // The plumbing stays so a future timed behavior does not need it
+    // rebuilt.
     m_MouseJitterTimer = SDL_AddTimer(delay < 1 ? 1 : static_cast<Uint32>(delay),
                                       mouseJitterTimerCallback, this);
 }
@@ -501,8 +501,6 @@ Uint32 SdlInputHandler::mouseJitterTimerCallback(Uint32, void* param)
                                  static_cast<short>(abs.height));
     }
 
-    // Absolute positions still stabilizing (or motion held after a
-    // reset) get a fresh deadline.
     me->armMouseJitterTimerLocked();
     return 0;
 }
