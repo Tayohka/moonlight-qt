@@ -273,6 +273,8 @@ public:
     Q_PROPERTY(bool penTabletRotate180 MEMBER penTabletRotate180 NOTIFY penTabletChanged)
     Q_PROPERTY(bool penTabletSwapBarrelButtons MEMBER penTabletSwapBarrelButtons NOTIFY penTabletChanged)
     Q_PROPERTY(bool penTabletSendHover MEMBER penTabletSendHover NOTIFY penTabletChanged)
+    Q_PROPERTY(bool mouseJitterFilterEnabled MEMBER mouseJitterFilterEnabled NOTIFY mouseJitterFilterChanged)
+    Q_PROPERTY(int mouseJitterFilterThreshold MEMBER mouseJitterFilterThreshold NOTIFY mouseJitterFilterChanged)
     Q_PROPERTY(Language language MEMBER language NOTIFY languageChanged);
 
     Q_INVOKABLE bool retranslate();
@@ -369,6 +371,9 @@ public:
     bool penTabletRotate180 = false;
     bool penTabletSwapBarrelButtons = false;
     bool penTabletSendHover = true;
+    // Micro-jitter filter for the mouse path (see streaming/input/mousejitterfilter.h)
+    bool mouseJitterFilterEnabled = true;
+    int mouseJitterFilterThreshold = 3; // pixels, 1-8
 
 private:
     VrrTimingOptions m_VrrTimingOptions = VrrTimingOptions::preset(1);
@@ -424,6 +429,7 @@ signals:
     void captureSysKeysModeChanged();
     void steamControllerChanged();
     void penTabletChanged();
+    void mouseJitterFilterChanged();
     void keepAwakeChanged();
     void languageChanged();
     void rendererSelectionChanged();

@@ -91,6 +91,8 @@
 #define SER_PENTABLETROTATE180 "pentabletrotate180"
 #define SER_PENTABLETSWAPBARREL "pentabletswapbarrelbuttons"
 #define SER_PENTABLETHOVER "pentabletsendhover"
+#define SER_MOUSEJITTERFILTERENABLED "mousejitterfilterenabled"
+#define SER_MOUSEJITTERFILTERTHRESHOLD "mousejitterfilterthreshold"
 #define SER_KEEPAWAKE "keepawake"
 #define SER_LANGUAGE "language"
 #define SER_RENDERER "renderer"
@@ -296,6 +298,8 @@ void StreamingPreferences::reload()
     penTabletRotate180 = settings.value(SER_PENTABLETROTATE180, false).toBool();
     penTabletSwapBarrelButtons = settings.value(SER_PENTABLETSWAPBARREL, false).toBool();
     penTabletSendHover = settings.value(SER_PENTABLETHOVER, true).toBool();
+    mouseJitterFilterEnabled = settings.value(SER_MOUSEJITTERFILTERENABLED, true).toBool();
+    mouseJitterFilterThreshold = qBound(1, settings.value(SER_MOUSEJITTERFILTERTHRESHOLD, 3).toInt(), 8);
     audioConfig = static_cast<AudioConfig>(settings.value(SER_AUDIOCFG,
                                                   static_cast<int>(AudioConfig::AC_STEREO)).toInt());
     videoCodecConfig = static_cast<VideoCodecConfig>(settings.value(SER_VIDEOCFG,
@@ -572,6 +576,8 @@ void StreamingPreferences::save()
     settings.setValue(SER_PENTABLETROTATE180, penTabletRotate180);
     settings.setValue(SER_PENTABLETSWAPBARREL, penTabletSwapBarrelButtons);
     settings.setValue(SER_PENTABLETHOVER, penTabletSendHover);
+    settings.setValue(SER_MOUSEJITTERFILTERENABLED, mouseJitterFilterEnabled);
+    settings.setValue(SER_MOUSEJITTERFILTERTHRESHOLD, mouseJitterFilterThreshold);
 }
 
 void StreamingPreferences::setDiagnosticsStatus(const QString& message)

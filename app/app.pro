@@ -286,6 +286,7 @@ HEADERS += \
     diagnostics/diagnosticzip.h \
     streaming/input/dualsensehaptics.h \
     streaming/input/input.h \
+    streaming/input/mousejitterfilter.h \
     streaming/input/pentablet.h \
     streaming/session.h \
     streaming/gpuperformancehold.h \

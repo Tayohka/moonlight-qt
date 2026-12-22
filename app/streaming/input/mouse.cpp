@@ -62,10 +62,23 @@ void SdlInputHandler::handleMouseButtonEvent(SDL_MouseButtonEvent* event)
             button = BUTTON_RIGHT;
     }
 
-    LiSendMouseButtonEvent(event->state == SDL_PRESSED ?
-                               BUTTON_ACTION_PRESS :
-                               BUTTON_ACTION_RELEASE,
-                           button);
+    {
+        // Click stabilization: the press (and release, for drag drops)
+        // lands at the last sent cursor position. Held sub-threshold
+        // motion is discarded, not flushed, and the filter briefly
+        // drops the contact-patch hop that follows a pad press.
+        std::lock_guard<std::mutex> lock(m_MouseJitterMutex);
+        if (event->state == SDL_PRESSED) {
+            m_MouseJitterFilter.noteButtonDown(SDL_GetTicks());
+        }
+        else {
+            m_MouseJitterFilter.discardPending();
+        }
+        LiSendMouseButtonEvent(event->state == SDL_PRESSED ?
+                                   BUTTON_ACTION_PRESS :
+                                   BUTTON_ACTION_RELEASE,
+                               button);
+    }
 }
 
 void SdlInputHandler::handleMouseMotionEvent(SDL_MouseMotionEvent* event)
@@ -134,7 +147,14 @@ void SdlInputHandler::handleMouseMotionEvent(SDL_MouseMotionEvent* event)
             }
         }
         if (mouseInVideoRegion || m_MouseWasInVideoRegion || m_PendingMouseButtonsAllUpOnVideoRegionLeave) {
-            LiSendMousePositionEvent((short)x, (short)y, dst.w, dst.h);
+            std::lock_guard<std::mutex> lock(m_MouseJitterMutex);
+            auto filtered = m_MouseJitterFilter.addAbsolute(x, y, dst.w, dst.h,
+                                                            SDL_GetTicks());
+            if (filtered.send) {
+                LiSendMousePositionEvent((short)filtered.x, (short)filtered.y,
+                                         filtered.width, filtered.height);
+            }
+            armMouseJitterTimerLocked();
         }
 
         // Adjust the cursor visibility if applicable
@@ -150,7 +170,13 @@ void SdlInputHandler::handleMouseMotionEvent(SDL_MouseMotionEvent* event)
         m_MouseWasInVideoRegion = mouseInVideoRegion;
     }
     else {
-        LiSendMouseMoveEvent(xrel, yrel);
+        std::lock_guard<std::mutex> lock(m_MouseJitterMutex);
+        auto filtered = m_MouseJitterFilter.addRelative(xrel, yrel,
+                                                        SDL_GetTicks());
+        if (filtered.send) {
+            LiSendMouseMoveEvent(filtered.dx, filtered.dy);
+        }
+        armMouseJitterTimerLocked();
     }
 }
 

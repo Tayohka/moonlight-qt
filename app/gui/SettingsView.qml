@@ -2383,6 +2383,43 @@ FocusScope {
                         StreamingPreferences.reverseScrollDirection = checked
                     }
                 }
+
+                ConsoleCheckBox {
+                    id: mouseJitterFilterCheck
+                    hoverEnabled: true
+                    width: parent.width
+                    text: qsTr("Micro-jitter filter for trackpad mouse")
+                    font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
+                    checked: StreamingPreferences.mouseJitterFilterEnabled
+                    onCheckedChanged: {
+                        StreamingPreferences.mouseJitterFilterEnabled = checked
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 10000
+                    ToolTip.visible: !settingsShell.desktopPreferences && hovered
+                    ToolTip.text: qsTr("Holds back tiny mouse movements instead of sending them immediately, so a resting finger on a trackpad does not make the host cursor tremble and pressing the pad to click does not hop the cursor off target. Deliberate movement is sent in full as soon as it exceeds the strength below, and slow movement follows within a fraction of a second. Applies to mouse input only, not pen or touchscreen. Changes take effect at the start of the next stream.")
+                }
+
+                ConsoleSettingRow {
+                    width: parent.width
+                    labelItem: ConsoleText {
+                        text: qsTr("Micro-jitter filter strength")
+                        font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
+                    }
+                    editor: ConsoleSlider {
+                        enabled: mouseJitterFilterCheck.checked
+                        from: 1
+                        to: 8
+                        stepSize: 1
+                        snapMode: Slider.SnapAlways
+                        value: StreamingPreferences.mouseJitterFilterThreshold
+                        valueText: qsTr("%1 px").arg(Math.round(value))
+                        onMoved: StreamingPreferences.mouseJitterFilterThreshold = Math.round(value)
+                        onSettingsCommitted: function(value) { StreamingPreferences.mouseJitterFilterThreshold = Math.round(value) }
+                    }
+                    description: qsTr("Movement smaller than this is held back as jitter. 3 px covers typical resting-finger noise; raise it if the cursor still trembles, lower it if slow aiming feels sticky.")
+                }
             }
         }
 

@@ -284,10 +284,30 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
     penConfig.streamWidth = streamWidth;
     penConfig.streamHeight = streamHeight;
     m_PenTablet.reset(new PenTabletForwarder(penConfig));
+
+    // Micro-jitter filter settings snapshot, like the other input prefs.
+    m_MouseJitterFilter.configure(prefs.mouseJitterFilterEnabled,
+                                  prefs.mouseJitterFilterThreshold);
 }
 
 SdlInputHandler::~SdlInputHandler()
 {
+    // Stop the jitter flush timer before anything else tears down; the
+    // shutdown flag plus the mutex wait out any in-flight callback so it
+    // cannot send (or re-arm) after this handler is gone.
+    {
+        std::lock_guard<std::mutex> lock(m_MouseJitterMutex);
+        m_MouseJitterShutdown = true;
+        m_MouseJitterFilter.reset();
+    }
+    if (m_MouseJitterTimer != 0) {
+        SDL_RemoveTimer(m_MouseJitterTimer);
+        m_MouseJitterTimer = 0;
+    }
+    {
+        std::lock_guard<std::mutex> lock(m_MouseJitterMutex);
+    }
+
     // End any pen stroke and release the tablet grab before anything else
     // tears down; this runs before LiStopConnection().
     if (m_PenTablet) {
@@ -440,11 +460,70 @@ void SdlInputHandler::updatePenTabletState()
     }
 }
 
+void SdlInputHandler::armMouseJitterTimerLocked()
+{
+    if (m_MouseJitterShutdown || m_MouseJitterTimer != 0 ||
+            !m_MouseJitterFilter.hasPending()) {
+        return;
+    }
+    int delay = m_MouseJitterFilter.msUntilFlush(SDL_GetTicks());
+    if (delay < 0) {
+        return;
+    }
+    // One-shot flush at the filter deadline. The session event loop can
+    // sleep up to a second in SDL_WaitEventTimeout when no events arrive,
+    // so it cannot drive the ~120 ms timeout; SDL timers already send
+    // input from their thread elsewhere in this handler (drag, gamepad
+    // mouse emulation).
+    m_MouseJitterTimer = SDL_AddTimer(delay < 1 ? 1 : static_cast<Uint32>(delay),
+                                      mouseJitterTimerCallback, this);
+}
+
+Uint32 SdlInputHandler::mouseJitterTimerCallback(Uint32, void* param)
+{
+    auto me = reinterpret_cast<SdlInputHandler*>(param);
+    std::lock_guard<std::mutex> lock(me->m_MouseJitterMutex);
+    me->m_MouseJitterTimer = 0;
+    if (me->m_MouseJitterShutdown) {
+        return 0;
+    }
+
+    uint32_t now = SDL_GetTicks();
+    auto rel = me->m_MouseJitterFilter.pollRelative(now);
+    if (rel.send) {
+        LiSendMouseMoveEvent(rel.dx, rel.dy);
+    }
+    auto abs = me->m_MouseJitterFilter.pollAbsolute(now);
+    if (abs.send) {
+        LiSendMousePositionEvent(static_cast<short>(abs.x),
+                                 static_cast<short>(abs.y),
+                                 static_cast<short>(abs.width),
+                                 static_cast<short>(abs.height));
+    }
+
+    // Absolute positions still stabilizing (or motion held after a
+    // reset) get a fresh deadline.
+    me->armMouseJitterTimerLocked();
+    return 0;
+}
+
+void SdlInputHandler::resetMouseJitterFilter()
+{
+    std::lock_guard<std::mutex> lock(m_MouseJitterMutex);
+    m_MouseJitterFilter.reset();
+    // An already-armed timer is left to fire: it will find nothing due
+    // and re-arm for any newer pending motion, whose deadline is never
+    // earlier than the armed one.
+}
+
 void SdlInputHandler::notifyFocusLost()
 {
     // Hand the pen back to the local desktop while another window has focus.
     m_PenWindowFocused = false;
     updatePenTabletState();
+
+    // Held mouse motion must not flush into a later capture.
+    resetMouseJitterFilter();
 
     // Release mouse cursor when another window is activated (e.g. by using ALT+TAB).
     // This lets user to interact with our window's title bar and with the buttons in it.
@@ -576,6 +655,11 @@ void SdlInputHandler::setCaptureActive(bool active)
         }
     }
     else {
+        // Ungrab (including the mouse-mode toggle, which passes through
+        // here): drop held jitter-filter motion so nothing stale flushes
+        // when capture resumes, and the next absolute position resyncs.
+        resetMouseJitterFilter();
+
         if (m_FakeMouseCaptureActive) {
             // Display the cursor again
             SDL_ShowCursor(SDL_ENABLE);

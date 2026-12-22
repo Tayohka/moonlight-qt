@@ -7,8 +7,10 @@
 #include "dualsensetriggers.h"
 #include "steamcontroller/steamcontrollersdl.h"
 #include "pentablet.h"
+#include "mousejitterfilter.h"
 
 #include <memory>
+#include <mutex>
 
 class SteamControllerHost;
 class SteamControllerLink;
@@ -186,6 +188,13 @@ private:
 
     void updatePenTabletState();
 
+    // Micro-jitter filter (mouse path only). The SDL timer flushes held
+    // motion after the filter timeout; it runs on SDL's timer thread,
+    // so all filter access and the sends it gates hold m_MouseJitterMutex.
+    void armMouseJitterTimerLocked();
+    void resetMouseJitterFilter();
+    static Uint32 mouseJitterTimerCallback(Uint32 interval, void* param);
+
     void handleAbsoluteFingerEvent(SDL_TouchFingerEvent* event);
 
     void emulateAbsoluteFingerEvent(SDL_TouchFingerEvent* event);
@@ -264,6 +273,11 @@ private:
     std::unique_ptr<PenTabletForwarder> m_PenTablet;
     bool m_PenCaptureWanted = false;
     bool m_PenWindowFocused = true;
+
+    MouseJitterFilter m_MouseJitterFilter;
+    std::mutex m_MouseJitterMutex;
+    SDL_TimerID m_MouseJitterTimer = 0;
+    bool m_MouseJitterShutdown = false;
 
     SDL_TouchFingerEvent m_TouchDownEvent[MAX_FINGERS];
     SDL_TimerID m_LeftButtonReleaseTimer;
